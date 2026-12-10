@@ -2299,12 +2299,31 @@ function renderUnassignedPanel(){
                   <span style="color:#c0392b;font-weight:600;">理由: ${esc(u.reason||'空室不足')}</span>
                 </div>
               </div>
-              <button onclick="openManualAssign(${i})" class="btn btn-blue btn-xs" style="flex-shrink:0;white-space:nowrap;">名簿へ手動追加</button>
+              <div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0;">
+                <button onclick="openManualAssign(${i})" class="btn btn-blue btn-xs" style="white-space:nowrap;">名簿へ手動追加</button>
+                <button onclick="removeUnassigned(${i})" class="btn btn-xs" style="white-space:nowrap;background:#fff;color:#c0392b;border:1px solid #e0a0a0;">削除</button>
+              </div>
             </div>
           </div>`;
         }).join('')}
       </div>
     </div>`;
+}
+
+// 部屋割当エラーの1件を一覧から取り除く。
+// 名簿へは書き込んでいない「取り込めなかった予約」の控えなので、
+// ここで消しても予約データ自体には影響しない（別途手配済み・取り違え等で
+// 不要になった行を片付けるためのボタン）。
+function removeUnassigned(idx){
+  const u=unassignedReservations[idx];
+  if(!u)return;
+  if(!confirm(`「${u.name}」${u.reservationId?'（#'+u.reservationId+'）':''} を部屋割当エラーの一覧から削除しますか？
+
+※名簿には追加されません。この控えが消えるだけです。`))return;
+  unassignedReservations.splice(idx,1);
+  renderUnassignedPanel();
+  saveToLS();autoSave();
+  showToast('部屋割当エラーから1件削除しました');
 }
 
 function _calcCheckout(m,d,nights){
