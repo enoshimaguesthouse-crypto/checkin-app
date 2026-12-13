@@ -1197,6 +1197,28 @@ function newReservationId(used){
 // ①extRef＋予約元の一致（今回以降に取り込んだ予約）
 // ②旧データ：外部番号がそのまま予約IDとして入っている予約
 // 予約元も見るのは、別サイトで同じ番号が使われていても別予約と識別するため。
+// 外部予約番号を持たない既存予約を「氏名＋チェックイン日」で探す。
+// 手動割当で名簿へ入れた予約や、6桁ID導入より前の予約は extRef を持たないため、
+// 外部番号では照合できず、そのままだと同じ予約が二重に取り込まれてしまう。
+// 外部番号を持つ予約は対象外（番号が違えば本当に別の予約なので）。
+// 戻り値は一致したセルのキー一覧（見つからなければ空配列）。
+function findCellsBySameGuestDate(name, cm, cd, cy){
+  const n=_normPersonName(name);
+  if(!n)return [];
+  const out=[];
+  Object.keys(guestData||{}).forEach(k=>{
+    const g=guestData[k];
+    if(!g||g.cont)return;
+    if(g.extRef!=null&&String(g.extRef).trim())return;   // 外部番号あり＝別予約として扱う
+    if(_normPersonName(g.name)!==n)return;
+    const pk=parseKey(k);
+    if(pk.m!==cm||pk.d!==cd)return;
+    if((pk.y||DISP_YEAR)!==(cy||DISP_YEAR))return;
+    out.push(k);
+  });
+  return out;
+}
+
 function findReservationIdByExternal(source, extRef){
   const ref=String(extRef==null?'':extRef).trim();
   if(!ref)return '';
@@ -1209,7 +1231,16 @@ function findReservationIdByExternal(source, extRef){
     if(!legacy&&(g.extRef==null||String(g.extRef).trim()==='')&&String(g.reservationId).trim()===ref)
       legacy=String(g.reservationId).trim();
   }
-  return legacy;
+  if(legacy)return legacy;
+  // 名簿にまだ入っていない「部屋割当エラー」の控えも見る。
+  // これを見ないと、未割当のまま再取込するたびに新しいIDが振られ、
+  // 同じ予約が別IDで何件も溜まってしまう。
+  for(const u of (unassignedReservations||[])){
+    if(!u||!u.reservationId)continue;
+    if(String(u.extRef||'').trim()===ref&&String(u.extSource||'').trim()===src)
+      return String(u.reservationId).trim();
+  }
+  return '';
 }
 
 // 予約IDの重複検査。別々の外部予約番号が同じ予約IDを持っていたら報告する。
@@ -2015,13 +2046,29 @@ function importCSVText(text){
         updatedCount++;
         updatedList.push({name:guestName,reservationId,changes,status:'反映'});
       } else {
-        // 既存予約IDなし→新規。ただし手入力等で予約IDなしの同一予約が
-        // カレンダー上にあれば重複スキップ（氏名＋チェックイン日で判定）
-        const sameByNameDate=Object.values(guestData).some(d=>
-          d&&!d.cont&&d.name===guestName&&d.day===cd&&!d.reservationId
-        );
-        if(sameByNameDate){
-          dupSkipList.push({name:guestName,reservationId});
+        // 既存予約IDなし→新規。ただし同じ予約が既に名簿にあれば重複スキップする。
+        // 対象は「外部予約番号を持たない既存セル」＝手入力・手動割当で入れた予約や
+        // 6桁ID導入より前の予約。氏名＋チェックイン日で判定する。
+        // これが無いと、手動割当した予約が次の取込で別予約として二重登録される。
+        const sameCells=findCellsBySameGuestDate(guestName,cm,cd,cy);
+        if(sameCells.length){
+          const foundId=String((guestData[sameCells[0]]||{}).reservationId||'').trim();
+          // 次回からは外部番号で正しく照合できるよう、既存セルに番号を補完する。
+          // （予約IDは変更しない。既存のQR・メール履歴との紐づけを保つため）
+          // 連泊の2泊目以降も含め、同じ予約IDのセルすべてに付ける。
+          Object.keys(guestData).forEach(k=>{
+            const g=guestData[k];
+            if(!g)return;
+            const isTarget=sameCells.includes(k)||(foundId&&String(g.reservationId||'').trim()===foundId);
+            if(!isTarget)return;
+            g.extRef=extRef; g.extSource='neppan';
+          });
+          // 【重要】同じCSV内の2行目以降が同じ外部番号で来たときに、
+          // 採番済みの新IDではなく「見つかった既存ID」を返すようにする。
+          // ここを戻さないと、2行目が新IDのまま別予約として取り込まれてしまう
+          // （Booking.com等が同一予約を複数行で書き出すため実際に起きる）。
+          if(foundId){ _idByExt.set(String(extRef).trim(),foundId); _usedIds.add(foundId); }
+          dupSkipList.push({name:guestName,reservationId:foundId||reservationId});
           skipped++;continue;
         }
       }
@@ -2069,6 +2116,9 @@ function importCSVText(text){
           unassignedReservations.push({
             name:guestName,
             reservationId,
+            // 外部予約番号。これが無いと、手動割当で名簿へ入れた後の再取込で
+            // 同じ予約と照合できず、別予約として二重取込されてしまう。
+            extRef,extSource:'neppan',
             yoyakuNo:yoyakuNo||'',
             checkinMonth:cm,checkinDay:cd,checkinYear:cy,nights,
             guests:guestCount,
@@ -2185,7 +2235,7 @@ function importCSVText(text){
         if(blocked){
           if(!unassignedReservations.some(u=>u.reservationId&&u.reservationId===reservationId&&reservationId)){
             unassignedReservations.push({
-              name:guestName,reservationId,yoyakuNo:yoyakuNo||'',
+              name:guestName,reservationId,extRef,extSource:'neppan',yoyakuNo:yoyakuNo||'',
               checkinMonth:cm,checkinDay:cd,checkinYear:cy,nights,guests:guestCount,
               site,cat,sex,pay:payMethod,price,typeName:typeName||'',
               reason:'連泊可能な空床なし',addedAt:new Date().toISOString(),
@@ -2374,6 +2424,8 @@ function saveManualAssign(){
     status:'reserved',roomId:rid,day:u.checkinDay,guests:u.guests||1,
     arrivalTime:'',charter:false,charterGroup:null,
     reservationId:u.reservationId||'',checkinUrl:generateCheckinUrl(u.reservationId||''),
+    // 再取込で同じ予約と照合できるよう、外部予約番号も引き継ぐ
+    ...(u.extRef?{extRef:u.extRef,extSource:u.extSource||''}:{}),
   };
   for(let n=0;n<(u.nights||1);n++){
     const {y:ny,m:nm,d:nd}=addDays(u.checkinMonth,u.checkinDay,n,u.checkinYear);
