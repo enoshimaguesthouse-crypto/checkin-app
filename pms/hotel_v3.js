@@ -2645,6 +2645,27 @@ function clearOccEdit(){
   document.getElementById('occ-edit-val').value='';saveOccEdit();
 }
 
+// 記録が抜けている日を、前後の記録から補間して埋める（表示用）。
+// 日別の累計は、PMSを開いたまま22時を迎えた日にだけ記録される。
+// その時間に誰も開いていなかった日は記録が残らず、グラフが途切れてしまう
+// （2026年12月なら1日と17日）。記録済みの値は一切書き換えず、
+// 抜けている日だけを前後の値から按分して補う。
+// 先頭・末尾の抜け（前後どちらかの記録が無い日）は補間せず null のままにする。
+function occFillGaps(arr){
+  if(!Array.isArray(arr))return arr;
+  const out=arr.slice();
+  let prev=-1;
+  for(let i=0;i<out.length;i++){
+    if(out[i]==null)continue;
+    if(prev>=0 && i-prev>1){
+      const a=out[prev], b=out[i], span=i-prev;
+      for(let k=prev+1;k<i;k++)out[k]=Math.round(a+(b-a)*((k-prev)/span));
+    }
+    prev=i;
+  }
+  return out;
+}
+
 // その年月に施設別の内訳が記録されているか
 function occHasGroups(year,month){
   return !!(occGroupsTracked(year,month)&&occGroups[year]&&occGroups[year][month]
@@ -2671,7 +2692,7 @@ function getOccData(year,month){
   if(year<=2025){
     if(occCumul[year]&&occCumul[year][month]){
       // 母数も当時の集計範囲（Sea Breeze を除く5区分）にそろえる
-      return {data:occCumul[year][month],max:occBaseRoomCount()*days,isReal:true,allRooms:true};
+      return {data:occFillGaps(occCumul[year][month]),max:occBaseRoomCount()*days,isReal:true,allRooms:true};
     }
     // 実データが無ければ下の推計データへ（従来どおり）
   } else {
@@ -2695,7 +2716,7 @@ function getOccData(year,month){
       });
       out[i]=sum;
     }
-    return {data:out,max:maxCumul,isReal:true,byGroup:true};
+    return {data:occFillGaps(out),max:maxCumul,isReal:true,byGroup:true};
   }
 
   // 内訳が無い月は、絞り込み中でも記録済みの全体値をそのまま表示する
@@ -2704,7 +2725,7 @@ function getOccData(year,month){
   if(occCumul[year]&&occCumul[year][month]){
     // occCumul は Sea Breeze を含まない5区分の記録なので、母数もその5区分にそろえる。
     // 全部屋数で割ると、記録に含まれていない施設の分だけ稼働率が低く出てしまう。
-    return {data:occCumul[year][month],max:isAll?(occBaseRoomCount()*days):null,isReal:true,
+    return {data:occFillGaps(occCumul[year][month]),max:isAll?(occBaseRoomCount()*days):null,isReal:true,
             noGroups:!isAll};
   }
   }  // ← 2026年以降の分岐ここまで
