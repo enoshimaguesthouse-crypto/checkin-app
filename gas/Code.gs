@@ -1797,6 +1797,136 @@ function _backupOneFile_(sourceFile, prefix, stamp, bf){
   return 'バックアップ完了: ' + name + (removed ? '（古いもの' + removed + '件を整理）' : '');
 }
 
+// ============================================================
+//  稼働率：日別の記録（サーバー側）
+//  これまではPMSを開いたまま22時を迎えた日にだけ記録されていたため、
+//  誰も画面を開いていない日は記録が残らずグラフが途切れていた。
+//  GASの定期トリガーで毎日記録し、PCの開閉に左右されないようにする。
+//  集計方法はPMS側(occUsedCellsByGroup)と完全に同じにそろえてある。
+// ============================================================
+var OCC_GROUPS_FROM_ = { y:2026, m:11 };   // 施設別の内訳を記録し始めた年月
+
+// guestDataのキーを組み立てる（PMS側 gk() と同じ。2026年は年を省く形式）
+function _occKey_(y,m,r,d){
+  var dt=new Date(y,m-1,d);
+  var yy=dt.getFullYear(), mm=dt.getMonth()+1, dd=dt.getDate();
+  return yy===2026 ? (mm+':'+r+':'+dd) : (yy+':'+mm+':'+r+':'+dd);
+}
+function _occDaysInMonth_(y,m){ return new Date(y,m,0).getDate(); }
+
+// 指定年月の使用セル数を区分ごとに集計する。
+// PMS側と同じ数え方：通常予約のセルは1、貸切はアンカーで
+// 「占有する建物の各区分の部屋数 × 泊数」を割り振る（区分別に数えても合計が一致する）。
+function _occUsedCellsByGroup_(data, year, month){
+  var rooms=data.rooms||[], gd=data.guestData||{};
+  var out={};
+  var groups=[];
+  rooms.forEach(function(r){ if(r&&r.group&&groups.indexOf(r.group)<0)groups.push(r.group); });
+  groups.forEach(function(g){ out[g]=0; });
+  var cntOf=function(key){ var n=0; rooms.forEach(function(r){ if(r&&r.group===key)n++; }); return n; };
+  var HONKAN=[], ANNEX=[];
+  groups.forEach(function(g){
+    if(g.indexOf('本館')===0)HONKAN.push(g);
+    else if(g.indexOf('ANNEX')===0)ANNEX.push(g);
+  });
+  var days=_occDaysInMonth_(year,month);
+  var charterCounted={};
+  for(var d=1;d<=days;d++){
+    for(var i=0;i<rooms.length;i++){
+      var room=rooms[i]; if(!room)continue;
+      var g=gd[_occKey_(year,month,room.id,d)];
+      if(!g)continue;
+      if(g.charter){
+        if(!g.charterAnchor)continue;
+        var cg=g.charterGroup||'本館';
+        var ck=cg+':'+d;
+        if(charterCounted[ck])continue;
+        charterCounted[ck]=true;
+        var cNights=1;
+        while(true){
+          var next=gd[_occKey_(year,month,room.id,d+cNights)];
+          if(!next||!next.charter)break;
+          if(next.charterAnchor)break;
+          if(!next.cont)break;
+          cNights++;
+        }
+        var keys=(cg==='ANNEX')?ANNEX:HONKAN;
+        for(var k=0;k<keys.length;k++) out[keys[k]]+=cntOf(keys[k])*cNights;
+      } else if(out[room.group]!==undefined){
+        out[room.group]++;
+      }
+    }
+  }
+  return out;
+}
+
+// 当日分の稼働データを記録する。毎日22時台のトリガーから呼ばれる。
+// 画面のフィルター状態に左右されず、常に全区分を記録する。
+// 既に記録がある日は上書きする（同じ日に複数回走っても最新値になるだけ）。
+function recordDailyOccupancy(){
+  var lock=LockService.getScriptLock();
+  try{ lock.waitLock(20000); }
+  catch(e){ Logger.log('recordDailyOccupancy: ロック取得失敗。今回はスキップ'); return 'busy'; }
+  try{
+    var jst=_jstNow_();
+    var y=jst.getFullYear(), m=jst.getMonth()+1, d=jst.getDate();
+    var file=getHotelFile();
+    var data=JSON.parse(file.getBlob().getDataAsString());
+    var days=_occDaysInMonth_(y,m);
+    var by=_occUsedCellsByGroup_(data,y,m);
+
+    // ① 全体の累計（occCumul）。全区分の合計を入れる。
+    var total=0; Object.keys(by).forEach(function(k){ total+=by[k]; });
+    data.occCumul=data.occCumul||{};
+    data.occCumul[y]=data.occCumul[y]||{};
+    var cum=data.occCumul[y][m];
+    if(!Array.isArray(cum))cum=[];
+    while(cum.length<days)cum.push(null);
+    cum[d-1]=total;
+    data.occCumul[y][m]=cum;
+
+    // ② 施設・部屋タイプ別の内訳（occGroups）。2026年11月以降のみ。
+    var tracked=(y>OCC_GROUPS_FROM_.y)||(y===OCC_GROUPS_FROM_.y&&m>=OCC_GROUPS_FROM_.m);
+    if(tracked){
+      data.occGroups=data.occGroups||{};
+      data.occGroups[y]=data.occGroups[y]||{};
+      data.occGroups[y][m]=data.occGroups[y][m]||{};
+      Object.keys(by).forEach(function(key){
+        var arr=data.occGroups[y][m][key];
+        if(!Array.isArray(arr))arr=[];
+        while(arr.length<days)arr.push(null);
+        arr[d-1]=by[key];
+        data.occGroups[y][m][key]=arr;
+      });
+    }
+
+    data.updatedAt=new Date().toISOString();
+    data.updatedBy='occ-auto';
+    file.setContent(JSON.stringify(data));
+    _setUpdatedAtProp_(data.updatedAt);
+    var msg=y+'/'+m+'/'+d+' の稼働データを記録しました（合計 '+total+'）';
+    Logger.log(msg);
+    return msg;
+  } finally { lock.releaseLock(); }
+}
+
+// 毎日22時台（日本時間）に稼働データを記録するトリガーを設置（1回だけ実行）
+function installOccTrigger(){
+  removeOccTrigger();
+  ScriptApp.newTrigger('recordDailyOccupancy').timeBased().everyDays(1).atHour(22).create();
+  var first=recordDailyOccupancy();   // 初回分をその場で記録（動作確認を兼ねる）
+  var msg='毎日22時台の稼働データ記録トリガーを設置しました。'+first;
+  Logger.log(msg);
+  return msg;
+}
+function removeOccTrigger(){
+  var n=0;
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if(t.getHandlerFunction()==='recordDailyOccupancy'){ ScriptApp.deleteTrigger(t); n++; }
+  });
+  return '既存の稼働記録トリガー '+n+' 件を削除しました';
+}
+
 // 毎日午前4時（日本時間）にバックアップを実行するトリガーを設置（1回だけ実行）
 function installBackupTrigger(){
   ScriptApp.getProjectTriggers().forEach(function(t){
