@@ -1594,7 +1594,19 @@ function _mailSentAt_(v){
 
 function _mailDue_(mk, cfg, g, gd, k, todayMs, nowMin, ms){
   var ci=_keyToDate_(k); var ciMs=ci?_dayStart_(ci):null;
-  if(mk==='reservationCreated'){ return ciMs!==null && ciMs>=todayMs; }
+  if(mk==='reservationCreated'){
+    if(ciMs===null || ciMs<todayMs)return false;
+    // CSV取込時に入れた送信予定時刻（取込の3分後）を過ぎるまで送らない。
+    // 取込直後に送ると、取り違え・取込ミスに気づいて直す前に届いてしまうため。
+    // 予定時刻は予約データに保存されているので、ブラウザを閉じていても
+    // この定期処理が予定を過ぎた分を拾って送る。
+    var sch=g.mailSchedule && g.mailSchedule.reservationCreated;
+    if(sch){
+      var at=new Date(sch);
+      if(!isNaN(at.getTime()) && Date.now()<at.getTime())return false;
+    }
+    return true;
+  }
   if(mk==='checkinCode'){
     if(ciMs===null)return false;
     var daysUntil=Math.round((ciMs-todayMs)/86400000);

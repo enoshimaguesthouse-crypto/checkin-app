@@ -1157,7 +1157,29 @@ function processCSV(file){
 //  バラバラになるため、取込時に自前の6桁IDを発行する。
 //  サイト側の番号は extRef / extSource として残し、再取込時の照合に使う。
 // ══════════════════════════════════════════════════════════
+// 予約確定時メールは、CSV取込の完了から少し間を置いてから送る。
+// 取込直後に送ると、取り違え・取込ミスに気づいて直す前にお客様へ届いてしまう。
+const MAIL_CONFIRM_DELAY_MS = 3*60*1000;
+// 送信予定時刻は予約データ(mailSchedule)に保存し、GAS側の定期処理が
+// 「予定時刻を過ぎたか」を見て送る。ブラウザを閉じても送信される。
+function _mailConfirmScheduleAt(){ return new Date(Date.now()+MAIL_CONFIRM_DELAY_MS).toISOString(); }
+
 const RESID_MIN=100000, RESID_MAX=999999;
+
+// チェックイン日が「昨日以前」か。CSV取込の対象外にするために使う。
+// 判定は日本時間の今日と比べる。端末のタイムゾーンに左右されると、
+// 日付の境目で取り込めたり取り込めなかったりするため。
+// 判定はチェックイン日のみ。チェックアウトが今日・未来でも、
+// チェックイン日が昨日以前なら対象外（過去の滞在を触らないため）。
+function _jstTodayYMD(){
+  const j=new Date(Date.now()+9*60*60*1000);
+  return {y:j.getUTCFullYear(),m:j.getUTCMonth()+1,d:j.getUTCDate()};
+}
+function isPastCheckin(y,m,d){
+  if(!y||!m||!d)return false;              // 日付が読めない行はここでは弾かない
+  const t=_jstTodayYMD();
+  return (y*10000+m*100+d) < (t.y*10000+t.m*100+t.d);
+}
 
 // 現在システムが保持している予約IDをすべて集める。
 // 名簿だけでなく、キャンセル済み（復元用データを含む）・未割当キューも対象にする。
@@ -1361,6 +1383,7 @@ function importAirhostCSV(text){
 
   let imported=0,skipped=0,cancelled=0;
   const ciSkipList=[];  // チェックイン済みのため取り込まなかった予約 {name,reservationId}
+  const pastSkipList=[]; // チェックイン日が昨日以前のため取り込まなかった予約
   const monthCounts={};
 
   for(let ri=1;ri<lines.length;ri++){
@@ -1388,6 +1411,11 @@ function importAirhostCSV(text){
     if(!ciStr)continue;
     const [cy,cm,cd]=ciStr.split('-').map(Number);
     if(!cy||!cm||!cd)continue;
+    // チェックイン日が昨日以前の予約は一切処理しない（ねっぱん側と同じ扱い）
+    if(isPastCheckin(cy,cm,cd)){
+      pastSkipList.push({name:get(cols,'ゲスト名')||get(cols,'宿泊者名')||'',date:ciStr});
+      continue;
+    }
     const nights=parseInt(get(cols,'合計日数'))||1;
 
     // 部屋
@@ -1449,6 +1477,8 @@ function importAirhostCSV(text){
       reservationId,checkinUrl:generateCheckinUrl(reservationId),
       // 再取込時に同一予約を特定するための外部予約番号（予約元とセットで使う）
       extRef,extSource:'airhost',
+      // 予約確定時メールの送信予定時刻（取込完了の3分後）
+      mailSchedule:{reservationCreated:_mailConfirmScheduleAt()},
     };
 
     // 全nights分書き込み
@@ -1465,8 +1495,11 @@ function importAirhostCSV(text){
   if(resultEl)resultEl.innerHTML=`<div class="import-result">
     ✓ 取込完了：<strong>${imported}件</strong>${monthSummary?`（${monthSummary}）`:''}${cancelled>0?`、<strong>${cancelled}件</strong>キャンセル除外`:''}
     ${skipped>0?`<br>ℹ 重複スキップ：<strong>${skipped}件</strong>`:''}
-    ${ciSkipList.length>0?`<br>🔒 チェックイン済みのためスキップ：<strong>${ciSkipList.length}件</strong>`:''}
-  </div>${ciSkipList.length>0?`<div class="import-ci-skip" style="background:#eef6f1;border-left:4px solid #2e7d5b;padding:10px 14px;border-radius:6px;margin-top:8px;font-size:12px;">
+    ${pastSkipList.length>0?`<br>🗓 過去予約のためスキップ：<strong>${pastSkipList.length}件</strong>（チェックイン日が昨日以前）`:''}
+  </div>${pastSkipList.length>0?`<div class="import-past-skip" style="background:#f4f6f8;border-left:4px solid #90a4ae;padding:10px 14px;border-radius:6px;margin-top:8px;font-size:12px;">
+    <div style="font-weight:700;margin-bottom:6px;color:#546e7a;">🗓 過去予約のためスキップ（${pastSkipList.length}件・チェックイン日が昨日以前のため未処理）</div>
+    <div style="color:#546e7a;font-size:11px;">${pastSkipList.map(d=>`${esc(d.name)} <span style="color:#999;">${esc(d.date)}</span>`).join(' / ')}</div>
+  </div>`:''}${ciSkipList.length>0?`<div class="import-ci-skip" style="background:#eef6f1;border-left:4px solid #2e7d5b;padding:10px 14px;border-radius:6px;margin-top:8px;font-size:12px;">
     <div style="font-weight:700;margin-bottom:6px;color:#1f5c43;">🔒 チェックイン済みのためスキップ（${ciSkipList.length}件・既存データを保護しました）</div>
     <div style="color:#1f5c43;font-size:11px;">${ciSkipList.map(d=>`${esc(d.name)} <span style="color:#999;">#${esc(d.reservationId||'')}</span>${d.既存?`（既存：${esc(d.既存)}）`:''}`).join(' / ')}</div>
   </div>`:''}`;
@@ -1720,6 +1753,7 @@ function importCSVText(text){
   const updatedList=[]; // 変更反映された予約 {name,reservationId,changes:[]}
   const dupSkipList=[]; // 完全重複でスキップした予約 {name,reservationId}
   const ciSkipList=[];  // チェックイン済みのため更新しなかった予約 {name,reservationId}
+  const pastSkipList=[]; // チェックイン日が昨日以前のため取り込まなかった予約
   const monthCounts={};
   // 貸切の重複予約番号を管理（同一予約番号は1回だけ取り込む）
   const processedCharter=new Set();
@@ -1799,6 +1833,12 @@ function importCSVText(text){
     const cin=get(cols,'チェックイン日');if(!cin)continue;
     const [cy,cm,cd]=cin.split('/').map(Number);
     if(!cm||!cd)continue;
+    // チェックイン日が昨日以前の予約は一切処理しない。
+    // 新規追加・既存の更新・予約IDの採番・メール送信予約のすべてを行わない。
+    if(isPastCheckin(cy,cm,cd)){
+      pastSkipList.push({name:get(cols,'宿泊者氏名')||get(cols,'予約者氏名')||'',date:`${cy}/${cm}/${cd}`});
+      continue;
+    }
     const nights=parseInt(get(cols,'泊数')||'1');
     const typeName=get(cols,'部屋タイプ名称');
     const planName=get(cols,'商品プラン名称');
@@ -1999,6 +2039,7 @@ function importCSVText(text){
     // 「まだ送っていない」とみなされて同じメールが再送される（重複送信の原因）。
     let preservedMailSent=null, preservedMailHistory=null;
     let preservedGroupId=null;   // 複数部屋予約の共通チェックインID
+    let preservedMailSchedule=null; // 予約確定時メールの送信予定
     let _pendingRestore=null; // 日程変更で削除した旧セルの退避（新配置に失敗したら復元する）
     if(!isCharter && reservationId){
       const existing=findExistingReservationInfo(reservationId);
@@ -2039,6 +2080,7 @@ function importCSVText(text){
         if(existing.data.mailSent)preservedMailSent={...existing.data.mailSent};
         if(existing.data.mailHistory)preservedMailHistory={...existing.data.mailHistory};
         if(existing.data.groupId)preservedGroupId=existing.data.groupId;
+        if(existing.data.mailSchedule)preservedMailSchedule={...existing.data.mailSchedule};
         _pendingRestore=Object.entries(guestData)
           .filter(([k,g])=>g&&String(g.reservationId)===String(reservationId))
           .map(([k,g])=>[k,{...g}]);
@@ -2160,6 +2202,10 @@ function importCSVText(text){
       // 変更反映でセルを作り直す場合も、自動メールの送信済み記録は引き継ぐ
       ...(preservedMailSent?{mailSent:preservedMailSent}:{}),
       ...(preservedMailHistory?{mailHistory:preservedMailHistory}:{}),
+      // 予約確定時メールの送信予定時刻。取込完了の3分後。
+      // 既に予定が入っている予約は引き継ぐ（再取込のたびに後ろへずれないように）。
+      // 実際に送るかどうかは送信済み記録(mailSent)で判断するので、二重送信にはならない。
+      mailSchedule:{reservationCreated:(preservedMailSchedule&&preservedMailSchedule.reservationCreated)||_mailConfirmScheduleAt()},
       // リピーター（過去に宿泊実績のある同姓同名のお客様）。氏名の前のアイコン表示用。
       // メモの引き継ぎは別途「メール/電話が一致する場合のみ」で判定する。
       ...(_pastStay.names.has(_normPersonName(guestName))?{isRepeat:true}:{}),
@@ -2272,6 +2318,7 @@ function importCSVText(text){
     ✓ 取込完了：<strong>${imported}件</strong>（${monthSummary}）、<strong>${cancelled}件</strong>キャンセル除外
     ${updatedCount>0?`<br>🔄 変更反映：<strong>${updatedCount}件</strong>`:''}
     ${dupSkipList.length>0?`<br>ℹ 重複スキップ：<strong>${dupSkipList.length}件</strong>`:''}
+    ${pastSkipList.length>0?`<br>🗓 過去予約のためスキップ：<strong>${pastSkipList.length}件</strong>（チェックイン日が昨日以前）`:''}
     ${ciSkipList.length>0?`<br>🔒 チェックイン済みのためスキップ：<strong>${ciSkipList.length}件</strong>`:''}
     ${_repeatCount>0?`<br>Ⓡ リピーター：<strong>${_repeatCount}件</strong>（過去に宿泊実績のある同姓同名のお客様）`:''}
     ${_groupedIds.size>0?`<br>🔗 複数部屋のまとめ：<strong>${_groupedIds.size}件</strong>の予約を${new Set([..._groupedIds].map(id=>_groupMap.get(id))).size}グループに統合（1回のチェックインで全部屋を処理できます）`:''}
@@ -2287,6 +2334,10 @@ function importCSVText(text){
       <span style="margin-left:8px;color:#7a5800;">${esc(u.changes.join('・'))}</span>
       ${u.status==='競合エラー'?'<span style="color:#c0392b;font-weight:700;margin-left:8px;">⚠ 競合（手動割当が必要）</span>':''}
     </div>`).join('')}
+  </div>`:''}
+  ${pastSkipList.length>0?`<div class="import-past-skip" style="background:#f4f6f8;border-left:4px solid #90a4ae;padding:10px 14px;border-radius:6px;margin-top:8px;font-size:12px;">
+    <div style="font-weight:700;margin-bottom:6px;color:#546e7a;">🗓 過去予約のためスキップ（${pastSkipList.length}件・チェックイン日が昨日以前のため未処理）</div>
+    <div style="color:#546e7a;font-size:11px;">${pastSkipList.map(d=>`${esc(d.name)} <span style="color:#999;">${esc(d.date)}</span>`).join(' / ')}</div>
   </div>`:''}
   ${ciSkipList.length>0?`<div class="import-ci-skip" style="background:#eef6f1;border-left:4px solid #2e7d5b;padding:10px 14px;border-radius:6px;margin-top:8px;font-size:12px;">
     <div style="font-weight:700;margin-bottom:6px;color:#1f5c43;">🔒 チェックイン済みのためスキップ（${ciSkipList.length}件・既存データを保護しました）</div>
@@ -2319,8 +2370,16 @@ async function _triggerAutoMailsAfterImport(){
     const res=await fetch(_withKey(GAS_URL),{method:'POST',body:JSON.stringify({type:'runAutoMails'})});
     const j=await res.json();
     if(j&&j.status==='ok'&&j.sent>0)showToast(`✉ 自動メールを${j.sent}通送信しました`,6000);
+    // 予約確定時メールは送信予定時刻（取込の3分後）まで送られないので、
+    // その頃にもう一度だけ実行を促す。これは「早く届かせる」ための補助で、
+    // 画面を閉じても GAS の定期トリガーが予定時刻を過ぎた分を送るため、
+    // この処理が走らなくても送信自体は行われる。
+    setTimeout(()=>{
+      fetch(_withKey(GAS_URL),{method:'POST',body:JSON.stringify({type:'runAutoMails'})})
+        .catch(e=>console.warn('予約確定メールの実行要求に失敗（定期トリガーで送信されます）',e));
+    }, MAIL_CONFIRM_DELAY_MS+10000);
   }catch(e){
-    // 失敗しても取込自体には影響させない（30分以内に定期トリガーが送信する）
+    // 失敗しても取込自体には影響させない（定期トリガーが送信する）
     console.warn('自動メールの即時実行に失敗しました（定期トリガーで送信されます）',e);
   }
 }
