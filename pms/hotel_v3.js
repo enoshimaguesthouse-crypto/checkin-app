@@ -2502,8 +2502,11 @@ function saveManualAssign(){
 // ============================================================
 // OCCUPANCY — 実データ版（日別累計予約者数）
 // ============================================================
-function getTodayGuestCount(month){
-  if(NOW.getFullYear()!==2026||NOW.getMonth()+1!==month)return null;
+function getTodayGuestCount(month,year){
+  // 年は呼び出し元から受け取る（以前は2026年固定で、年が変わると
+  // 「今日」の点が出なくなっていた）
+  year=(year==null?NOW.getFullYear():year);
+  if(NOW.getFullYear()!==year||NOW.getMonth()+1!==month)return null;
   const day=NOW.getDate();
   const hour=NOW.getHours();
   if(hour<22)return null;
@@ -2511,10 +2514,10 @@ function getTodayGuestCount(month){
   const targetRooms=rooms.filter(r=>roomFilter[r.group]!==false);
   let count=0;
   for(let m2=1;m2<=month;m2++){
-    const days2=m2<month?gDays(2026,m2):day;
+    const days2=m2<month?gDays(year,m2):day;
     for(let d=1;d<=days2;d++){
       targetRooms.forEach(room=>{
-        const k=gk(m2===month?month:m2,room.id,d);
+        const k=gk(m2===month?month:m2,room.id,d,year);
         const g=guestData[k];
         if(g&&!g.cont&&g.status!=='cancelled')count++;
       });
@@ -2781,7 +2784,38 @@ function renderOccFilterBtn(){
   b.style.color=on===all?'#333':'#185FA5';
 }
 
+// 稼働率画面の年プルダウンを作り直す。
+// 以前はHTMLに2026年までを直接書いていたため、年が変わると
+// その年を選べず（＝記録されていても見られず）、毎年の手直しが必要だった。
+// 記録のある年・今年・来年を自動で含める。
+function _occSyncYearOptions(){
+  const years=new Set();
+  for(let y=2017;y<=NOW.getFullYear()+1;y++)years.add(y);
+  Object.keys(occCumul||{}).forEach(y=>{const n=parseInt(y); if(n)years.add(n);});
+  Object.keys(occGroups||{}).forEach(y=>{const n=parseInt(y); if(n)years.add(n);});
+  const list=[...years].sort((a,b)=>a-b);
+  const sel=document.getElementById('occ-year');
+  const cmp=document.getElementById('occ-cmp-year');
+  if(sel){
+    const cur=sel.value||String(NOW.getFullYear());
+    if(sel.options.length!==list.length||sel.options[sel.options.length-1].value!==String(list[list.length-1])){
+      sel.innerHTML=list.map(y=>`<option value="${y}">${y}</option>`).join('');
+      sel.value=list.includes(parseInt(cur))?cur:String(NOW.getFullYear());
+    }
+  }
+  if(cmp){
+    const cur=cmp.value;
+    if(cmp.options.length!==list.length+1){
+      cmp.innerHTML='<option value="">比較年なし</option>'+list.map(y=>`<option value="${y}">${y}と比較</option>`).join('');
+      // 既定は前年。選択済みならそれを維持する。
+      cmp.value=(cur!==null&&cur!==undefined&&[...cmp.options].some(o=>o.value===cur))
+        ? cur : String(NOW.getFullYear()-1);
+    }
+  }
+}
+
 function renderOcc(){
+  _occSyncYearOptions();
   const year=parseInt(document.getElementById('occ-year').value);
   const cmpYearVal=document.getElementById('occ-cmp-year').value;
   const cmpYear=cmpYearVal?parseInt(cmpYearVal):null;
@@ -2817,7 +2851,7 @@ function renderOcc(){
 
   // 今日の通知
   const noticeEl=document.getElementById('occ-today-notice');
-  if(year===2026&&NOW.getFullYear()===2026){
+  if(year===NOW.getFullYear()){
     const m=NOW.getMonth()+1,d=NOW.getDate(),h=NOW.getHours();
     noticeEl.textContent=h>=22?`✓ 今日（${m}/${d}）22時時点のデータを反映済み`:`今日（${m}/${d}）のデータは22時以降に自動反映`;
   } else {noticeEl.textContent='';}
@@ -2930,7 +2964,7 @@ function selectOccMonth(month,year,cmpYear){
   const cmpData=(cmp&&!cmp.noGroups)?cmp.data.slice(0,days):null;
   const pctLine=curData&&curMax?curData.map(v=>v!=null?Math.min(100,Math.round(v/curMax*100)):null):null;
   const cmpPctLine=cmpData&&cmpMax?cmpData.map(v=>v!=null?Math.min(100,Math.round(v/cmpMax*100)):null):null;
-  const todayCount=(year===2026)?getTodayGuestCount(month):null;
+  const todayCount=(year===NOW.getFullYear())?getTodayGuestCount(month,year):null;
 
   const datasets=[];
   if(curData)datasets.push({type:'bar',label:`${year}年 累計`,data:curData,backgroundColor:'rgba(96,165,250,0.55)',borderColor:'rgba(59,130,246,0.7)',borderWidth:0.5,borderRadius:2,yAxisID:'y'});
