@@ -3107,7 +3107,15 @@ function clearSalesEdit(){
   saveSalesEdit();
 }
 function renderSales(){
-  const years=[2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026];
+  // 年の一覧は固定せず、2016年から今年（＋データのある年）までを毎回作る。
+  // 以前は2026年までを直接書いていたため、2027年の欄が無く入力できなかった。
+  const years=(function(){
+    const set=new Set();
+    const ty=jstToday().y;
+    for(let y=2016;y<=ty;y++)set.add(y);
+    Object.keys(salesData||{}).forEach(k=>{const n=parseInt(k); if(n)set.add(n);});
+    return [...set].sort((a,b)=>a-b);
+  })();
   // JSON復元後は年・月キーが文字列になるため毎回数値に正規化
   Object.keys(salesData).forEach(yk=>{
     const yi=parseInt(yk);
@@ -3148,8 +3156,12 @@ function renderSales(){
   th+='<th style="background:#faf9f6;padding:7px 8px;border:1px solid #e8e6e0;font-size:11px;color:#888;text-align:right;min-width:64px;">合計</th></tr>';
 
   let rows='';
+  const _thisYear=jstToday().y;
   years.forEach((y,yi)=>{
-    const d=salesData[y];if(!d)return;
+    // データのある年に加えて「今年」は必ず行を出す。
+    // 行が無いとセルをクリックできず、その年の数値を入力できないため。
+    const d=salesData[y]||(y===_thisYear?{}:null);
+    if(!d)return;
     rows+=`<tr>`;
     rows+=`<td style="padding:6px 10px;border:1px solid #e8e6e0;font-weight:600;font-size:12px;color:#333;background:#faf9f6;">${y}</td>`;
     for(let m=1;m<=12;m++){
@@ -3166,7 +3178,8 @@ function renderSales(){
     }
     // 合計列
     const tot=Object.keys(d).filter(k=>k!=='total'&&d[k]).reduce((s,k)=>s+(d[k]||0),0)||null;
-    salesData[y].total=tot;
+    // まだデータの無い年（今年の空行）では salesData[y] が無いので触らない
+    if(salesData[y])salesData[y].total=tot;
     rows+=`<td style="padding:6px 8px;border:1px solid #e8e6e0;text-align:right;font-size:11px;font-weight:600;color:#185FA5;background:#eef4fc;">${tot?'¥'+(tot/10000).toFixed(0)+'万':'—'}</td>`;
     rows+='</tr>';
   });
