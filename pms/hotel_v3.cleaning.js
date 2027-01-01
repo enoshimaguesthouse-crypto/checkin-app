@@ -1915,12 +1915,85 @@ function stepMonth(dir){
   renderReg();
 }
 
-function goToday(){
-  const now=new Date();
+// ══════════════════════════════════════════════════════════
+//  年月選択パネル（名簿の日付表示をタップして開く）
+//  年の選択肢は毎回 jstToday() から作るので、年が変わっても手直し不要。
+// ══════════════════════════════════════════════════════════
+let _ymPickYear=null;
+function openYmPicker(){
+  const selY=document.getElementById('sel-year');
+  _ymPickYear=parseInt(selY&&selY.value)||jstToday().y;
+  let el=document.getElementById('ym-picker');
+  if(!el){
+    el=document.createElement('div');
+    el.id='ym-picker';
+    el.className='mbg';
+    el.onclick=(e)=>{ if(e.target===el)closeYmPicker(); };
+    document.body.appendChild(el);
+  }
+  renderYmPicker();
+  el.classList.add('open');
+}
+function closeYmPicker(){
+  const el=document.getElementById('ym-picker');
+  if(el)el.classList.remove('open');
+}
+function ymPickStepYear(d){ _ymPickYear+=d; renderYmPicker(); }
+function renderYmPicker(){
+  const el=document.getElementById('ym-picker');
+  if(!el)return;
+  const t=jstToday();
+  const curY=parseInt((document.getElementById('sel-year')||{}).value)||t.y;
+  const curM=parseInt((document.getElementById('sel-month')||{}).value)||t.m;
+  const months=Array.from({length:12},(_,i)=>i+1).map(m=>{
+    const isCur=(_ymPickYear===curY&&m===curM);
+    const isToday=(_ymPickYear===t.y&&m===t.m);
+    return `<button onclick="ymPickApply(${m})"
+      style="padding:12px 0;border-radius:10px;cursor:pointer;font-size:14px;font-weight:${isCur?'700':'500'};
+             border:1.5px solid ${isCur?'#185FA5':(isToday?'#8fbce8':'#e8e6e0')};
+             background:${isCur?'#eef4fc':'#fff'};color:${isCur?'#185FA5':'#333'};">${m}月</button>`;
+  }).join('');
+  el.innerHTML=`<div class="mb" style="max-width:340px;">
+    <div class="mh"><div class="mt">年月を選択</div>
+      <button class="mx" onclick="closeYmPicker()">×</button></div>
+    <div style="padding:14px 16px 18px;">
+      <div style="display:flex;align-items:center;justify-content:center;gap:18px;margin-bottom:14px;">
+        <button onclick="ymPickStepYear(-1)" style="padding:6px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:16px;">◀</button>
+        <div style="font-size:19px;font-weight:700;min-width:84px;text-align:center;">${_ymPickYear}年</div>
+        <button onclick="ymPickStepYear(1)" style="padding:6px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:16px;">▶</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">${months}</div>
+      <div style="display:flex;justify-content:space-between;gap:8px;margin-top:16px;">
+        <button onclick="ymPickApply(${t.m},${t.y})" style="padding:8px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:13px;">今月（${t.y}/${t.m}）へ</button>
+        <button onclick="closeYmPicker()" style="padding:8px 18px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:13px;">キャンセル</button>
+      </div>
+    </div>
+  </div>`;
+}
+// 選択した年月へ移動する。キャンセル時は何もしないので元の表示が保たれる。
+function ymPickApply(m,y){
+  const year=(y==null?_ymPickYear:y);
   const selY=document.getElementById('sel-year');
   const selM=document.getElementById('sel-month');
-  selY.value=String(now.getFullYear());
-  selM.value=String(now.getMonth()+1);
+  ensureYearOption(selY,year);
+  selY.value=String(year);
+  selM.value=String(m);
+  DISP_YEAR=year;
+  window._regScrollToToday=true;   // 当月なら今日、他の月なら月初へ
+  closeYmPicker();
+  _updateMonthDisplay();
+  renderReg();
+}
+
+function goToday(){
+  const t=jstToday();
+  const selY=document.getElementById('sel-year');
+  const selM=document.getElementById('sel-month');
+  // 年の選択肢が無いと value の代入が無視され、去年の表示のままになる
+  ensureYearOption(selY,t.y);
+  selY.value=String(t.y);
+  selM.value=String(t.m);
+  DISP_YEAR=t.y;
   window._regScrollToToday=true;
   _updateMonthDisplay();
   renderReg();
