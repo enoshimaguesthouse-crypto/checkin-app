@@ -1927,16 +1927,18 @@ function openYmPicker(){
   if(!el){
     el=document.createElement('div');
     el.id='ym-picker';
-    el.className='mbg';
+    // 共通の .mbg は右側スライド用で pointer-events:none のため、
+    // これを使うとパネルを操作できない。専用の軽い重ね表示にする。
+    el.style.cssText='position:fixed;inset:0;z-index:300;display:none;';
     el.onclick=(e)=>{ if(e.target===el)closeYmPicker(); };
     document.body.appendChild(el);
   }
+  el.style.display='block';
   renderYmPicker();
-  el.classList.add('open');
 }
 function closeYmPicker(){
   const el=document.getElementById('ym-picker');
-  if(el)el.classList.remove('open');
+  if(el)el.style.display='none';
 }
 function ymPickStepYear(d){ _ymPickYear+=d; renderYmPicker(); }
 function renderYmPicker(){
@@ -1949,26 +1951,33 @@ function renderYmPicker(){
     const isCur=(_ymPickYear===curY&&m===curM);
     const isToday=(_ymPickYear===t.y&&m===t.m);
     return `<button onclick="ymPickApply(${m})"
-      style="padding:12px 0;border-radius:10px;cursor:pointer;font-size:14px;font-weight:${isCur?'700':'500'};
+      style="padding:11px 0;border-radius:9px;cursor:pointer;font-size:14px;font-weight:${isCur?'700':'500'};
              border:1.5px solid ${isCur?'#185FA5':(isToday?'#8fbce8':'#e8e6e0')};
              background:${isCur?'#eef4fc':'#fff'};color:${isCur?'#185FA5':'#333'};">${m}月</button>`;
   }).join('');
-  el.innerHTML=`<div class="mb" style="max-width:340px;">
-    <div class="mh"><div class="mt">年月を選択</div>
-      <button class="mx" onclick="closeYmPicker()">×</button></div>
-    <div style="padding:14px 16px 18px;">
-      <div style="display:flex;align-items:center;justify-content:center;gap:18px;margin-bottom:14px;">
-        <button onclick="ymPickStepYear(-1)" style="padding:6px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:16px;">◀</button>
-        <div style="font-size:19px;font-weight:700;min-width:84px;text-align:center;">${_ymPickYear}年</div>
-        <button onclick="ymPickStepYear(1)" style="padding:6px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:16px;">▶</button>
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">${months}</div>
-      <div style="display:flex;justify-content:space-between;gap:8px;margin-top:16px;">
-        <button onclick="ymPickApply(${t.m},${t.y})" style="padding:8px 14px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:13px;">今月（${t.y}/${t.m}）へ</button>
-        <button onclick="closeYmPicker()" style="padding:8px 18px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:13px;">キャンセル</button>
-      </div>
+  el.innerHTML=`<div id="ym-picker-box" style="position:absolute;background:#fff;border:1px solid #e0ded8;
+      border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:14px;width:300px;max-width:92vw;">
+    <div style="display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:12px;">
+      <button onclick="ymPickStepYear(-1)" style="padding:6px 13px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:15px;">◀</button>
+      <div style="font-size:18px;font-weight:700;min-width:80px;text-align:center;">${_ymPickYear}年</div>
+      <button onclick="ymPickStepYear(1)" style="padding:6px 13px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:15px;">▶</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;">${months}</div>
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:13px;">
+      <button onclick="ymPickApply(${t.m},${t.y})" style="padding:8px 12px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:12px;">今月（${t.y}/${t.m}）へ</button>
+      <button onclick="closeYmPicker()" style="padding:8px 16px;border-radius:8px;border:1px solid #e8e6e0;background:#fff;cursor:pointer;font-size:12px;">キャンセル</button>
     </div>
   </div>`;
+  // 日付表示（画面左上）の真下に出す。画面からはみ出す場合だけ内側へ寄せる。
+  const box=document.getElementById('ym-picker-box');
+  const anchor=document.querySelector('.cnav-date');
+  const r=anchor?anchor.getBoundingClientRect():{left:12,bottom:60};
+  const w=box.offsetWidth||300, h=box.offsetHeight||300;
+  let left=r.left, top=r.bottom+6;
+  if(left+w>window.innerWidth-8)left=Math.max(8,window.innerWidth-w-8);
+  if(top+h>window.innerHeight-8)top=Math.max(8,window.innerHeight-h-8);
+  box.style.left=left+'px';
+  box.style.top=top+'px';
 }
 // 選択した年月へ移動する。キャンセル時は何もしないので元の表示が保たれる。
 function ymPickApply(m,y){
