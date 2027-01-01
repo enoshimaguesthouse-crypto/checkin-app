@@ -668,6 +668,12 @@ function occLiveTotalFor(year,month,useSelection){
   return keys.reduce((a,k)=>a+(by[k]||0),0);
 }
 
+// 集計対象の絞り込みができない期間かどうか。
+// 施設別の内訳は2026年11月から記録しているため、それ以前は部屋別に
+// 分けられない。チェック状態に関わらず、常に記録済みの全体値を表示する。
+function occIsUnfilterable(year,month){
+  return (year<OCC_GROUPS_FROM.y)||(year===OCC_GROUPS_FROM.y&&month<OCC_GROUPS_FROM.m);
+}
 function occGroupsTracked(year,month){
   return (year>OCC_GROUPS_FROM.y)||(year===OCC_GROUPS_FROM.y&&month>=OCC_GROUPS_FROM.m);
 }
@@ -2722,7 +2728,7 @@ function getOccData(year,month){
   //   Sea Breeze のチェックを外しただけで過去データが丸ごと消えてしまう。
   //   選択年・比較年のどちらから呼ばれても年で判定するため、
   //   「今年は絞り込み・前年は全対象」が自動的に成立する。
-  if(year<=2025){
+  if(occIsUnfilterable(year,month)){
     if(occCumul[year]&&occCumul[year][month]){
       // 母数も当時の集計範囲（Sea Breeze を除く5区分）にそろえる
       return {data:occFillGaps(occCumul[year][month]),max:occBaseRoomCount()*days,isReal:true,allRooms:true};
@@ -2818,30 +2824,40 @@ function renderOccFilterBtn(){
 // 以前はHTMLに2026年までを直接書いていたため、年が変わると
 // その年を選べず（＝記録されていても見られず）、毎年の手直しが必要だった。
 // 記録のある年・今年・来年を自動で含める。
+let _occYearInit=false;
 function _occSyncYearOptions(){
+  const t=jstToday();
   const years=new Set();
-  for(let y=2017;y<=NOW.getFullYear()+1;y++)years.add(y);
+  for(let y=2017;y<=t.y+1;y++)years.add(y);
   Object.keys(occCumul||{}).forEach(y=>{const n=parseInt(y); if(n)years.add(n);});
   Object.keys(occGroups||{}).forEach(y=>{const n=parseInt(y); if(n)years.add(n);});
   const list=[...years].sort((a,b)=>a-b);
   const sel=document.getElementById('occ-year');
   const cmp=document.getElementById('occ-cmp-year');
+  const rebuild=(el,html)=>{ el.innerHTML=html; };
   if(sel){
-    const cur=sel.value||String(NOW.getFullYear());
+    const cur=sel.value;
     if(sel.options.length!==list.length||sel.options[sel.options.length-1].value!==String(list[list.length-1])){
-      sel.innerHTML=list.map(y=>`<option value="${y}">${y}</option>`).join('');
-      sel.value=list.includes(parseInt(cur))?cur:String(NOW.getFullYear());
+      rebuild(sel,list.map(y=>`<option value="${y}">${y}</option>`).join(''));
+      sel.value=list.includes(parseInt(cur))?cur:String(t.y);
     }
+    // 初回だけ今年に合わせる。HTMLに書かれた既定年をそのまま使うと、
+    // 年が変わっても去年が選ばれたままになるため。
+    if(!_occYearInit){ ensureYearOption(sel,t.y); sel.value=String(t.y); }
   }
   if(cmp){
     const cur=cmp.value;
     if(cmp.options.length!==list.length+1){
-      cmp.innerHTML='<option value="">比較年なし</option>'+list.map(y=>`<option value="${y}">${y}と比較</option>`).join('');
-      // 既定は前年。選択済みならそれを維持する。
-      cmp.value=(cur!==null&&cur!==undefined&&[...cmp.options].some(o=>o.value===cur))
-        ? cur : String(NOW.getFullYear()-1);
+      rebuild(cmp,'<option value="">比較年なし</option>'+list.map(y=>`<option value="${y}">${y}と比較</option>`).join(''));
+      cmp.value=[...cmp.options].some(o=>o.value===cur)?cur:String(t.y-1);
+    }
+    // 初回だけ前年との比較にする（今月 × 前年同月を既定にするため）
+    if(!_occYearInit){
+      ensureYearOption(cmp,t.y-1);
+      if([...cmp.options].some(o=>o.value===String(t.y-1)))cmp.value=String(t.y-1);
     }
   }
+  _occYearInit=true;
 }
 
 function renderOcc(){
@@ -2854,7 +2870,10 @@ function renderOcc(){
   const _selCount=occAllGroups().filter(k=>roomFilter[k]!==false).length;
   const noteEl=document.getElementById('occ-filter-note');
   // 2025年以前は絞り込みの対象外なので、全解除でも空状態にしない
-  if(_selCount===0 && year>=2026){
+  // 全解除の空状態にするのは「その年がまるごと絞り込みの対象」のときだけ。
+  // 2026年のように年内で対象外の月（1〜10月）が混ざる年は、
+  // それらを従来どおり表示したいので空状態にしない。
+  if(_selCount===0 && !occIsUnfilterable(year,1)){
     if(noteEl){
       noteEl.style.display='block';
       noteEl.innerHTML='<div style="background:#fff4f4;border-left:4px solid #dc2626;padding:9px 13px;border-radius:6px;color:#991b1b;">集計対象が選択されていません。「集計対象」から対象を選んでください。</div>';
@@ -2874,8 +2893,7 @@ function renderOcc(){
       noteEl.style.display='block';
       noteEl.innerHTML='<div style="background:#fffbeb;border-left:4px solid #f59e0b;padding:9px 13px;border-radius:6px;color:#92400e;">'
         +'集計対象を絞り込み中です。施設別の内訳は<strong>2026年11月</strong>から記録しています。'
-        +'<br><strong>2025年以前は絞り込みの対象外</strong>です（当時は Sea Breeze 鎌倉・三浦を集計しておらず、施設別に分けられないため）。常に全対象の数値を表示し、稼働率も当時の集計範囲で算出します。'
-        +'<br>2026年1月〜10月は内訳が無いため、記録済みの全体の宿泊者数をそのまま表示し（「内訳記録なし」と注記）、稼働率は算出しません。</div>';
+        +'<br><strong>2026年10月以前は絞り込みの対象外</strong>です（施設別の内訳が無く、部屋別に分けられないため）。常に全対象の数値を表示し、稼働率も当時の集計範囲で算出します。</div>';
     } else { noteEl.style.display='none'; noteEl.innerHTML=''; }
   }
 
@@ -2896,8 +2914,8 @@ function renderOcc(){
     <div class="sc" style="flex:1;"><div class="sl">データ月数</div><div class="sv">${validTotals.length}</div><div class="ss">ヶ月</div></div>
     ${cmpYear?`<div class="sc" style="flex:1;"><div class="sl">${cmpYear}年 比較</div><div class="sv" style="font-size:13px;color:#888;">${cmpYear}年と比較中</div></div>`:''}`;
 
-  // 現在月を初期選択（当年なら今月、それ以外は1月）
-  const defaultMonth=(year===NOW.getFullYear())?NOW.getMonth()+1:
+  // 現在月を初期選択（当年なら今月、それ以外は最初にデータのある月）
+  const defaultMonth=(year===jstToday().y)?jstToday().m:
     validTotals.findIndex(v=>v!=null)+1||1;
 
   // 月タブ生成
