@@ -95,11 +95,11 @@ function renderReg(){
   const cornerW=C1+C2;
   html+=`<th class="st" colspan="2" rowspan="2" style="width:${cornerW}px;min-width:${cornerW}px;max-width:${cornerW}px;padding:0;left:0;position:sticky;top:0;z-index:30;background:var(--white);">`
     +`<div class="cnav">`
-      +`<div class="cnav-date">${_tm}/${_td}</div>`
+      +`<div class="cnav-date" onclick="openYmPicker()" title="タップで年月を選択" style="cursor:pointer;">${_tm}/${_td}</div>`
       +`<button class="cnav-today" onclick="goToday()" title="今日の日付へ">今日</button>`
       +`<div class="cnav-month">`
         +`<button onclick="stepMonth(-1)" title="前の月">◀</button>`
-        +`<span class="cnav-mlabel">${year===2026?`${month}月`:`${year}/${month}`}</span>`
+        +`<span class="cnav-mlabel">${year===_ty?`${month}月`:`${year}/${month}`}</span>`
         +`<button onclick="stepMonth(1)" title="次の月">▶</button>`
       +`</div>`
     +`</div>`
@@ -744,7 +744,7 @@ function toggleCharterCI(charterGroup, startDay, m){
     return r.group==='本館−個室'||r.group==='本館−男女混合ドミトリー';
   });
   if(!targetRooms.length)return;
-  const maxDays=gDays(2026,m);
+  const maxDays=gDays(DISP_YEAR,m);   // うるう年の2/29を落とさないよう表示中の年で数える
   // この貸切予約に属するキーを収集（startDay以降、次の貸切アンカー or 非貸切で停止）
   const keys=[];
   targetRooms.forEach(room=>{

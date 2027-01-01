@@ -4,6 +4,36 @@
 const DOW=['日','月','火','水','木','金','土'];
 const NOW=new Date(); // 現在時刻（グローバル）
 
+// ══════════════════════════════════════════════════════════
+//  日付の共通処理
+//  画面ごとに年を決め打ちすると、年が変わるたびに表示が合わなくなる。
+//  現在年月は必ずここから取り、年の選択肢も毎回作り直す。
+// ══════════════════════════════════════════════════════════
+// 日本時間の今日。端末のタイムゾーンがJST以外でも日付がずれない。
+function jstToday(){
+  const j=new Date(Date.now()+9*60*60*1000);
+  return {y:j.getUTCFullYear(),m:j.getUTCMonth()+1,d:j.getUTCDate()};
+}
+const TODAY_YMD=jstToday();
+// セレクトに指定年の選択肢が無ければ追加する（昇順を保つ）
+function ensureYearOption(sel,y){
+  if(!sel||!y)return;
+  if([...sel.options].some(o=>parseInt(o.value)===y))return;
+  const opt=document.createElement('option');
+  opt.value=String(y); opt.textContent=String(y);
+  const after=[...sel.options].find(o=>parseInt(o.value)>y);
+  if(after)sel.insertBefore(opt,after); else sel.appendChild(opt);
+}
+// 年の選択肢を作り直す。既定は「2021年〜来年」に、データのある年を足したもの。
+// 年が変わっても手直しが要らないよう、毎回 jstToday() を基準に作る。
+function buildYearOptions(extraYears){
+  const set=new Set();
+  const t=jstToday();
+  for(let y=2021;y<=t.y+1;y++)set.add(y);
+  (extraYears||[]).forEach(y=>{const n=parseInt(y); if(n)set.add(n);});
+  return [...set].sort((a,b)=>a-b);
+}
+
 // 予約サイト アイコン定義 {bg, text}
 const SITE_ICONS={
   'Booking.com':  {bg:'#003580',t:'Bo'},
@@ -578,7 +608,7 @@ let rooms=[
 let nextRoomId=25;
 let guestData={};
 // 表示中の年（複数年対応）。renderRegでsel-yearから更新。gk/addDaysの既定年。
-let DISP_YEAR=2026;
+let DISP_YEAR=TODAY_YMD.y;   // 表示中の年。起動時は今年。
 let editKey=null,editRoomId=null,editCancelIdx=null,editSurfIdx=null,dragSrc=null;
 let staffNotes=[],nextSnId=0,snFilter='all';
 
@@ -646,7 +676,7 @@ let surfList=[];
 let unassignedReservations=[]; // 自動割当に失敗した未割当予約キュー
 let parkData={};
 let rentalSpaceReservations=[];
-let rentalYear=2026,rentalMonth=new Date().getMonth()+1;
+let rentalYear=TODAY_YMD.y,rentalMonth=TODAY_YMD.m;
 let nextRentalId=1;
 // 物件設定（タブレット表示設定など）。cloudData に集約して全端末同期。
 // 自動メール配信設定のデフォルト生成（添付実体はDrive保存しIDのみ保持）
@@ -669,7 +699,7 @@ let propertySettings={
   }
 };
 let editRentalId=null;
-let parkYear=2026,parkMonth=new Date().getMonth()+1; // 現在月で初期化
+let parkYear=TODAY_YMD.y,parkMonth=TODAY_YMD.m; // 現在年月で初期化
 let nextParkId=0;
 let editParkDate=null,editParkEntryId=null;
 let occCharts=[];
@@ -4997,7 +5027,7 @@ function _deleteCharterData(charterGroup, startDay, m){
     if(charterGroup==='ANNEX')return r.group==='ANNEX−個室'||r.group==='ANNEX−ドミトリー';
     return r.group==='本館−個室'||r.group==='本館−男女混合ドミトリー';
   });
-  const maxDays=gDays(2026,m);
+  const maxDays=gDays(DISP_YEAR,m);   // うるう年の2/29を落とさないよう表示中の年で数える
   // ① 先にキーをすべて収集してから削除（削除しながら参照するとbreakが誤動作する）
   const keysToDelete=[];
   targetRooms.forEach(room=>{
@@ -5044,11 +5074,32 @@ function saveBudget(){
 // BOOT
 // ============================================================
 loadFromLS();
-// 現在年月をセレクタに反映
+// 現在年月をセレクタに反映（年の選択肢が無ければ追加してから選ぶ）
 (function(){
-  const now=new Date();
-  const sel=document.getElementById('sel-month');
-  if(sel)sel.value=String(now.getMonth()+1);
+  const t=jstToday();
+  const selY=document.getElementById('sel-year');
+  const selM=document.getElementById('sel-month');
+  if(selY){
+    // 年セレクトは既定で1年分しか持たないため、ここで作り直す
+    const years=buildYearOptions([...Object.keys(guestData||{}).map(k=>parseKey(k).y)]);
+    selY.innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join('');
+    ensureYearOption(selY,t.y);
+    selY.value=String(t.y);
+    DISP_YEAR=t.y;
+  }
+  if(selM)selM.value=String(t.m);
+})();
+// キャンセル／サーフィンの年フィルタも毎回作り直す（年の固定をなくす）
+(function(){
+  const t=jstToday();
+  const fill=(id,years,sel)=>{
+    const el=document.getElementById(id);
+    if(!el)return;
+    el.innerHTML='<option value="">全年</option>'
+      +years.slice().reverse().map(y=>`<option value="${y}"${y===sel?' selected':''}>${y}年</option>`).join('');
+  };
+  fill('cancel-year-filter',buildYearOptions([]),t.y);
+  fill('surf-year-filter',buildYearOptions([]),t.y);
 })();
 loadRoomPriority();
 loadSalesEvents();
